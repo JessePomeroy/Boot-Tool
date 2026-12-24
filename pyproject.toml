@@ -21,7 +21,7 @@ dependencies = [
 [project.optional-dependencies]
 vtracer = ["vtracer"]
 raster = ["cairosvg"]
-dev = ["pytest"]
+dev = ["pytest", "pytest-xdist"]
 
 [project.scripts]
 boottool = "boottool.cli:main"

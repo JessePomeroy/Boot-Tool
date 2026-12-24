@@ -80,7 +80,7 @@ boottool dataset ./out --min-score 0.92                    # clean train/val spl
 ## Tests
 
 ```bash
-pytest
+pytest -n auto    # several tests at a time, one per processor; plain `pytest` runs them one by one
 ```
 
 

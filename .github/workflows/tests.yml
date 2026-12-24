@@ -40,10 +40,10 @@ jobs:
         run: bash installer/pinned_env.sh -e ".[dev]" playwright
       - name: Browser for the interface tests
         run: python -m playwright install --with-deps chromium
-      - run: pytest -q
+      - run: pytest -q -n auto      # -n auto: several tests at a time, one per processor
         if: runner.os != 'Windows'
       - name: pytest (Windows)
         if: runner.os == 'Windows'
         run: |
           $env:PATH = "$env:PATH;C:\msys64\ucrt64\bin"    # last, so MSYS2's own Python never replaces ours
-          pytest -q
+          pytest -q -n auto
