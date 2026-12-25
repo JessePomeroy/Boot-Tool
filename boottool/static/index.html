@@ -865,7 +865,7 @@ async function dlFilms(format) {
   filmBusy = true; toast("Making the films…");
   const note = setInterval(() => toast("Still making the films…"), 5000);   // fine films take a while, and a note goes away after 6 seconds
   try {
-    const r = await fetch("/api/films", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({...payload(0), format, dpi: filmDpi})});
+    const r = await aboutPicture("/api/films", {...payload(0), format, dpi: filmDpi});
     if (!r.ok) { const j = await r.json(); throw new Error(j.error); }
     const u = URL.createObjectURL(await r.blob()), a = document.createElement("a"); a.href = u; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 4000);
     toast("Films downloaded.");
@@ -1048,6 +1048,24 @@ function setName(n, dim) { $("#nmEdit").textContent = n; if (dim !== undefined) 
   };
   e.onblur = () => done(true); e.onkeydown = ev => { if (ev.key === "Enter") { ev.preventDefault(); e.blur(); } else if (ev.key === "Escape") { e.textContent = fileName; e.blur(); } ev.stopPropagation(); };
 })();
+// Boot Tool keeps the pictures opened in it only while it runs. Closed and started again with this page still open, it does
+// not know them any more ("unknown image id"): the picture is sent to it again from here, and the request is made once more.
+const AGAIN = {};                                     // a picture's old id -> its new one (promised)
+async function aboutPicture(url, data, signal) {      // a request about the picture data.id
+  const send = d => fetch(url, {method: "POST", signal, headers: {"Content-Type": "application/json"}, body: JSON.stringify(d)});
+  const r = await send(data); if (r.status !== 400 || !(data.id in AGAIN || data.id === imageId)) return r;
+  if (!/^unknown image id/.test((await r.clone().json()).error)) return r;
+  return send({...data, id: await (AGAIN[data.id] = AGAIN[data.id] || sendAgain(data.id))});
+}
+async function sendAgain(old) {
+  try {
+    const r = await fetch("/api/upload", {method: "POST", body: await (await fetch(origURL)).blob()}), j = await r.json(); if (!r.ok) throw new Error(j.error);
+    const it = BATCH.items.find(x => x.id === old); if (it) it.id = j.id;
+    for (const what of [LIB.files, LIB.rename]) if (old in what) what[j.id] = what[old];
+    if (inksFor === old) inksFor = j.id; if (imageId === old) imageId = j.id;
+    return j.id;
+  } catch (e) { delete AGAIN[old]; throw e; }
+}
 function schedule() { clearTimeout(timer); timer = setTimeout(run, 160); }
 function payload(my) {
   return tool === "convert" ? {id: imageId, session, seq: my, params: P.convert}
@@ -1064,7 +1082,7 @@ async function run() {
   const my = ++seq; if (ctrl) ctrl.abort(); ctrl = new AbortController(); $("#busy").style.display = "block";
   const t0 = tool;
   try {
-    const r = await fetch(tool === "convert" ? "/api/trace" : "/api/plates", {method: "POST", signal: ctrl.signal, headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload(my))});
+    const r = await aboutPicture(tool === "convert" ? "/api/trace" : "/api/plates", payload(my), ctrl.signal);
     if (r.status === 204) return;
     const j = await r.json(); if (!r.ok) throw new Error(j.error); if (my !== seq || t0 !== tool) return;
     show(j);
@@ -1135,7 +1153,7 @@ async function saveToPrintLibrary() {
   if (!imageId || !lastRes) return;
   try {
     toast("Saving to the Print library…");
-    const r = await fetch("/api/design", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(payload(0))}), j = await r.json();
+    const r = await aboutPicture("/api/design", payload(0)), j = await r.json();
     if (!r.ok) throw new Error(j.error);
     const ppi = Math.min(200, Math.sqrt(25e6 / (j.width_mm / 25.4 * j.height_mm / 25.4))), pw = Math.max(1, Math.round(j.width_mm / 25.4 * ppi)), ph = Math.max(1, Math.round(j.height_mm / 25.4 * ppi));
     const svg = j.svg.replace(/width="[^"]*mm" height="[^"]*mm"/, `width="${pw}" height="${ph}"`);
@@ -1155,7 +1173,7 @@ async function dlPdf(kind) {                          // "pdf": one file, a page
   pdfBusy = true; toast("Making the PDF…");
   const note = setInterval(() => toast("Still making the PDF…"), 5000);   // big halftones take a while, and a note goes away after 6 seconds
   try {
-    const r = await fetch("/api/download", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({...payload(0), kind})});
+    const r = await aboutPicture("/api/download", {...payload(0), kind});
     if (!r.ok) { const j = await r.json(); throw new Error(j.error); }
     const u = URL.createObjectURL(await r.blob()), a = document.createElement("a"); a.href = u; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 4000);
     toast("PDF downloaded.");
@@ -1165,7 +1183,7 @@ async function dlPdf(kind) {                          // "pdf": one file, a page
 async function dl(kind) {
   if (!imageId) return;
   try {
-    const r = await fetch("/api/download", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({...payload(0), kind})});
+    const r = await aboutPicture("/api/download", {...payload(0), kind});
     if (!r.ok) { const j = await r.json(); throw new Error(j.error); }
     const u = URL.createObjectURL(await r.blob()), a = document.createElement("a"); a.href = u; a.download = `${fileName}-${tool}-${kind === "zip" ? "plates.zip" : "layered.svg"}`; a.click(); setTimeout(() => URL.revokeObjectURL(u), 4000);
   } catch (e) { toast(e.message); }
