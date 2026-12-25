@@ -75,8 +75,12 @@ def listing() -> list[dict]:
             meta = json.loads(f.with_suffix(".json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             pass
+        try:
+            mtime = int(f.stat().st_mtime)
+        except OSError:                 # deleted just now: the others are still listed
+            continue
         out.append({"name": f.name, "width_mm": meta.get("width_mm", 0), "height_mm": meta.get("height_mm", 0),
-                    "garment": meta.get("garment", ""), "mtime": int(f.stat().st_mtime)})
+                    "garment": meta.get("garment", ""), "mtime": mtime})
     out.sort(key=lambda x: -x["mtime"])
     return out
 

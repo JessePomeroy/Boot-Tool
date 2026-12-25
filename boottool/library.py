@@ -63,11 +63,15 @@ def _path(fname: str) -> Path:
 
 def listing() -> list[dict]:
     out = []
-    for f in folder().glob("*.svg"):
-        if f.name.startswith("."):
-            continue
-        st = f.stat()
-        out.append({"name": f.name, "size": st.st_size, "mtime": int(st.st_mtime)})
+    with _lock:                         # not halfway through a rename: the item would have neither name
+        for f in folder().glob("*.svg"):
+            if f.name.startswith("."):
+                continue
+            try:
+                st = f.stat()
+            except OSError:             # deleted just now: the others are still listed
+                continue
+            out.append({"name": f.name, "size": st.st_size, "mtime": int(st.st_mtime)})
     out.sort(key=lambda x: -x["mtime"])
     return out
 
