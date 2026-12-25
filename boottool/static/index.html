@@ -966,6 +966,7 @@ function setTool(t) {
   if (was === "simulate" && !isSim) Simulate.leave();
   $("#bt").style.display = t === "convert" ? "" : "none"; if (t !== "convert" && mode === "batch") setMode("svg");
   $("#bgs").style.display = t === "convert" ? "contents" : "none"; $("#dl").style.display = t === "convert" ? "" : "none";
+  if (t !== was) $("#dl").disabled = true;            // what it would save is the page of the tab before, until the picture is traced again
   plateView = "all"; stageKey = ""; lastRes = null; lastPalette = [];
   if (isComp) { Compose.enter(renderSide); renderSide(); $("#draftbar").style.display = "none"; $("#busy").style.display = "none"; return; }
   if (isSim) { Simulate.enter(renderSide); renderSide(); $("#draftbar").style.display = "none"; $("#busy").style.display = "none"; return; }
