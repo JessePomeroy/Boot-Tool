@@ -51,7 +51,10 @@ const Compose = (() => {
   }
 
   // ------------------------------------------------------------------ history
-  function snap() { return L.art.exportJSON(); }
+  function snap() {                   // (a text that is still being redrawn is kept as it is drawn: not its new wording with its old letters)
+    const asked = [...textEdit].map(([it, st]) => { const d = it.data.text, now = {...d}; Object.assign(d, st.was); return [d, now]; });
+    try { return L.art.exportJSON(); } finally { for (const [d, now] of asked) Object.assign(d, now); }
+  }
   function commit() {
     S.hist = S.hist.slice(0, S.hi + 1); S.hist.push(snap()); if (S.hist.length > 30) S.hist.shift();
     S.hi = S.hist.length - 1; syncBar();
@@ -225,7 +228,8 @@ const Compose = (() => {
       body: JSON.stringify({font, face: t.face || undefined, text: t.text, size: t.size, spacing: t.spacing, align: t.align})});
     const j = await r.json(); if (!r.ok) throw new Error(j.error); return j;
   }
-  async function addText(at) {
+  function addText(at) { const a = adding = newText(at).finally(() => { if (adding === a) adding = null; }); return a; }
+  async function newText(at) {
     await ensureFonts();
     try {
       if (!S.font) throw new Error("No fonts found. Put .ttf or .otf files in " + S.fontsFolder);
@@ -245,15 +249,25 @@ const Compose = (() => {
   // Each outline comes with "face", which says exactly which font it was drawn from; it is sent along
   // the next time, so the text is redrawn from that very font or not at all (never from another font
   // that has the same name and looks the same to the list).
-  const textEdit = new WeakMap();     // text item -> {was: the edited properties as drawn, n: its latest edit, timer}
+  const textEdit = new Map();         // text item -> {was: the edited properties as drawn, n: its latest edit, timer, draw: draws it now, busy: that drawing, on its way}
+  let adding = null;                  // a new text that is being drawn
+  // What must see the text as it was typed waits for it: sending the page to Print, turning text into a shape...
+  async function drawn() { while (adding || textEdit.size) await Promise.all([adding, ...[...textEdit.values()].map(st => st.busy || st.draw())]); }
+  async function whenDrawn(f) {       // f: something done to what is selected now, whatever is selected by the time it is drawn
+    if (!adding && !textEdit.size) return f();
+    const sel = S.sel; await drawn();
+    if (S.sel !== sel) { const still = sel.filter(i => i.isInserted()); if (sel.length && !still.length) return; select(still); }
+    return f();
+  }
   function retext(it, change) {
     const st = textEdit.get(it) || {was: {}, n: 0, timer: null}; textEdit.set(it, st);
-    const n = ++st.n;
+    const n = ++st.n; st.busy = null;
     for (const k in change) if (!(k in st.was)) st.was[k] = it.data.text[k];   // (only what the edit changes: not its rotation, say)
     Object.assign(it.data.text, change);
     clearTimeout(st.timer);
-    st.timer = setTimeout(async () => {
-      const d = it.data.text;
+    st.draw = () => st.busy = (async () => {
+      clearTimeout(st.timer);
+      const d = it.data.text, size = d.size;
       if (!it.isInserted()) { textEdit.delete(it); return; }             // gone meanwhile (undo, delete)
       try {
         const j = await outlineText({text: d.text, size: d.size * 25.4 / 72, spacing: d.spacing, align: d.align, font: d.font, face: d.face});
@@ -263,14 +277,16 @@ const Compose = (() => {
         d.face = j.face;
         const c = it.bounds.center, fill = it.fillColor, stroke = it.strokeColor, sw = it.strokeWidth;
         it.pathData = j.d; it.fillColor = fill; it.strokeColor = stroke; it.strokeWidth = sw;
-        it.position = c; if (d.rot) it.rotate(d.rot, c);
+        it.position = c; if (d.size !== size) it.scale(d.size / size, c);   // (made larger or smaller by hand while this was on its way)
+        if (d.rot) it.rotate(d.rot, c);
         it.name = it.data.name = d.text.split("\n")[0].slice(0, 24) || "Text"; commit(); drawUI(); renderLayersOnly();
       } catch (e) {
         if (st.n !== n) return;
         Object.assign(d, st.was); textEdit.delete(it);                   // not drawn: the text is as it was
         toast_(e.message); if (S.sel.length === 1 && S.sel[0] === it) renderSide();   // (only if the Text panel is this text's)
       }
-    }, 220);
+    })();
+    st.timer = setTimeout(st.draw, 220);
   }
   function textScaled(it, k) {        // a text was made k times as large by hand: so is its size, drawn and asked for
     it.data.text.size *= k;
@@ -842,7 +858,7 @@ const Compose = (() => {
     if (mod && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
     if (mod && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
     if (mod && e.key.toLowerCase() === "g") { e.preventDefault(); e.shiftKey ? ungroup() : group(); return; }
-    if (mod && e.key.toLowerCase() === "d") { e.preventDefault(); dup(); return; }
+    if (mod && e.key.toLowerCase() === "d") { e.preventDefault(); whenDrawn(dup); return; }
     if (mod && e.key.toLowerCase() === "a") { e.preventDefault(); select(allItems().filter(inView)); return; }
     if (e.key === "Enter" && S.pen) { penFinish(false); return; }
     if (e.key === "Escape") { if (S.pen) penFinish(false); else select([]); return; }
@@ -916,13 +932,13 @@ const Compose = (() => {
   }
   function btns(list) {
     const s = el("div", "cells wrap");
-    for (const [l, f, dis] of list) { const b = el("span", "", l); if (dis) b.style.opacity = ".4"; else b.onclick = f; s.append(b); }
+    for (const [l, f, dis] of list) { const b = el("span", "", l); if (dis) b.style.opacity = ".4"; else b.onclick = () => whenDrawn(f); s.append(b); }
     return s;
   }
   function field(label, val, cb, w) {
     const d = el("div", "row"); d.style.margin = "3px 0"; d.append(el("span", "lab", label));
     const i = el("input"); i.type = "text"; i.value = val; i.style.width = (w || 84) + "px"; i.style.textAlign = "right";
-    i.onchange = () => cb(i.value); i.onkeydown = e => { if (e.key === "Enter") i.blur(); }; d.append(i); d._i = i; return d;
+    i.onchange = () => { const v = i.value; whenDrawn(() => cb(v)); }; i.onkeydown = e => { if (e.key === "Enter") i.blur(); }; d.append(i); d._i = i; return d;
   }
   function box(title, ...kids) { const b = el("div", "box"); b.append(el("div", "bh", title)); for (const k of kids) if (k) b.append(k); return b; }
 
@@ -1126,7 +1142,7 @@ const Compose = (() => {
   function outputBox() {
     const b = el("div", "box"); b.append(el("div", "bh", "Output"));
     const go = el("button", "btn go", "Send to Print →"); go.onclick = sendToPrint;
-    const sv = el("button", "btn", "Save as SVG"); sv.onclick = saveSvg;
+    const sv = el("button", "btn", "Save as SVG"); sv.onclick = () => drawn().then(saveSvg);
     b.append(go, sv); return b;
   }
   function sideBoxes() {
@@ -1155,6 +1171,7 @@ const Compose = (() => {
     return new Promise(r => c.toBlob(r, "image/png"));
   }
   async function sendToPrint() {
+    await drawn();
     const vis = allItems().filter(i => i.visible);
     if (!vis.length) return toast_("Put something on the page first.");
     try {
