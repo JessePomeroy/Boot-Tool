@@ -448,19 +448,28 @@ def _underbase_mask(printed: np.ndarray, mm_px: float) -> np.ndarray:
     The pulling in is done in whole pixels, never less than one. In a small picture one pixel can be
     a millimetre or more on the page, so a line two pixels thick lost all its white. Where pixels
     are that big the shape is drawn finer first (about eight to the millimetre), and what comes
-    back is that finer picture. Up to 0.35 mm nothing is done differently: the usual dither (0.3 mm,
-    give or take the rounding to the page) and every finer picture give the plates they always gave."""
-    m = (printed > 0.03).astype(np.uint8)
-    if mm_px > 0.35:
-        h, w = m.shape
-        finer = min(int(round(mm_px / 0.125)), int((25e6 / (w * h)) ** 0.5))      # (not past 25 million pixels)
-        if finer > 1:
-            m = (cv2.resize(m * 255, (w * finer, h * finer), interpolation=cv2.INTER_LINEAR) > 127).astype(np.uint8)
-            mm_px /= finer
-    k = max(1, int(round(0.8 / mm_px)))
-    m = cv2.morphologyEx(m, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1)))
-    e = max(1, int(round(0.25 / mm_px)))
-    return cv2.erode(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * e + 1, 2 * e + 1))).astype(np.float32)
+    back is that finer picture. (Up to 0.35 mm, which takes in the usual 0.3 mm dither, it is used as it is.)
+
+    Specks without ink in a pale part of a photo are filled in, so its white is not full of holes.
+    Gaps with solid ink beside them are left open: they are the spaces between letters, or the lines
+    of a drawing, and white in them would show on the garment. Only what is too narrow to print
+    (0.3 mm) is filled there too. Strokes so thin that the pulling in leaves (nearly) no white, which
+    had theirs from the filled gaps around them, get it under the ink itself."""
+    h, w = printed.shape
+    finer = min(int(round(mm_px / 0.125)), int((25e6 / (w * h)) ** 0.5)) if mm_px > 0.35 else 1      # (not past 25 million pixels)
+
+    def more_than(tone):
+        m = (printed > tone).astype(np.uint8)
+        return m if finer <= 1 else (cv2.resize(m * 255, (w * finer, h * finer), interpolation=cv2.INTER_LINEAR) > 127).astype(np.uint8)
+    if finer > 1:
+        mm_px /= finer
+    disc = lambda k: cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1))
+    k, e = max(1, int(round(0.8 / mm_px))), max(1, int(round(0.25 / mm_px)))
+    m, solid = more_than(0.03), more_than(0.4)
+    filled = cv2.morphologyEx(m, cv2.MORPH_CLOSE, disc(k))
+    white = cv2.erode(cv2.morphologyEx(m, cv2.MORPH_CLOSE, disc(int(0.15 / mm_px))) | filled & (1 - cv2.dilate(solid, disc(k))), disc(e))
+    enough = cv2.dilate(cv2.morphologyEx(white, cv2.MORPH_OPEN, disc(int(0.125 / mm_px))), disc(2 * e))      # (white at least a quarter of a millimetre wide is near)
+    return (white | more_than(0.25) & cv2.erode(filled, disc(e)) & (1 - enough)).astype(np.float32)
 
 
 def _is_white(h: str) -> bool:

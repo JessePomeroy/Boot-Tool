@@ -115,9 +115,9 @@ def test_artwork_too_thin_for_white_gets_none_with_flat_colours(tmp_path):
 
 
 def test_the_white_is_worked_out_in_millimetres_whatever_the_pictures_size():
-    """Two blocks 3 mm apart: the gap stays free of white (gaps under a millimetre and a half are
-    bridged, as before). With pixels of a millimetre and a half the gap is two pixels, and it was
-    bridged because "less than one pixel" could not be told from "less than 0.8 mm"."""
+    """Two blocks 3 mm apart: the gap stays free of white. With pixels of a millimetre and a half the
+    gap is two pixels, and it was bridged because "less than one pixel" could not be told from "less
+    than 0.8 mm"."""
     printed = np.zeros((40, 40), np.float32)
     printed[10:30, 5:19] = 1
     printed[10:30, 21:35] = 1
@@ -130,3 +130,51 @@ def test_the_white_is_worked_out_in_millimetres_whatever_the_pictures_size():
     fine = pr._underbase_mask(np.kron(printed, np.ones((12, 12), np.float32)), 0.125)
     assert fine.shape == (480, 480)                                        # a picture that is fine enough is used as it is
     assert pr._underbase_mask(printed, 0.3002).shape == (40, 40)           # and so is the usual dither (0.3 mm, rounded to the page)
+
+
+def _comb():
+    """Solid strokes a millimetre and a half wide with gaps of one millimetre, as in lettering (150 mm wide, 8 pixels to the mm)."""
+    a = np.full((1200, 1200, 3), 255, np.uint8)
+    for x in range(200, 1000, 20):
+        a[300:900, x:x + 12] = 0
+    return a
+
+
+@pytest.mark.parametrize("settings", [dict(method="one", ink="#e436a0", render="dither"), dict(method="one", ink="#e436a0", render="screen"),
+                                      dict(method="spot", kind="flat", inks=1)], ids=["dither", "screen", "flat colours"])
+def test_the_gaps_between_letters_stay_free_of_white(tmp_path, settings):
+    """The white was one solid shape under everything, with gaps up to about a millimetre and a half
+    filled: white stood between and inside the letters of ordinary lettering."""
+    f = tmp_path / "comb.png"
+    Image.fromarray(_comb()).save(f)
+    j = pr.build(f, pr.PrintParams(dark=True, underbase=True, **settings), pg.PageOpts(size="Custom", custom_w=170, custom_h=170, art_w=150.0))
+    assert [p.name for p in j.plates][0] == "White underbase" and len(j.plates) == 2
+    white, ink = plate_mask(j, j.plates[0], 20, lean=True), plate_mask(j, j.plates[1], 20)
+    assert (white & ~ink).sum() / 400 < 5                                  # mm² of white showing beside the ink (it was well over 1,000)
+    assert 1500 < white.sum() / 400 < ink.sum() / 400   # and the strokes have theirs
+
+
+@pytest.mark.parametrize("settings", [dict(method="one", ink="#e436a0", render="dither"), dict(method="one", ink="#e436a0", render="screen"),
+                                      dict(method="spot", kind="flat", inks=1)], ids=["dither", "screen", "flat colours"])
+def test_thin_lines_close_together_keep_their_white(tmp_path, settings):
+    """Lines of 0.4 mm with gaps of 0.6 mm, as in a hatched drawing: too thin for white that is pulled
+    in, they had theirs because the gaps were filled. Now it lies under the lines themselves."""
+    a = np.full((1500, 1500, 3), 255, np.uint8)                            # 10 pixels to the mm
+    for x in range(300, 1200, 10):
+        a[300:1200, x:x + 4] = 0
+    f = tmp_path / "hatched.png"
+    Image.fromarray(a).save(f)
+    j = pr.build(f, pr.PrintParams(dark=True, underbase=True, **settings), pg.PageOpts(size="Custom", custom_w=170, custom_h=170, art_w=150.0))
+    assert [p.name for p in j.plates][0] == "White underbase" and len(j.plates) == 2
+    white, ink = plate_mask(j, j.plates[0], 20), plate_mask(j, j.plates[1], 20)
+    assert (white & ink).sum() > 0.7 * ink.sum()                           # ink on the bare dark garment hardly shows
+    assert white.sum() < 0.75 * 90 * 90 * 400                              # and it is not one solid block
+
+
+def test_pale_parts_of_a_photo_keep_an_unbroken_white():
+    """A pale, grainy part of a photo has specks with no ink at all all over it. They are still filled
+    in (left open, they would show as dark dots): only gaps beside solid ink are left open."""
+    grain = np.random.default_rng(2).normal(0.045, 0.012, (400, 400)).astype(np.float32)
+    assert 0.05 < (grain <= 0.03).mean() < 0.2                             # (that many specks)
+    for mm_px in (0.1, 0.3):
+        assert pr._underbase_mask(grain, mm_px)[20:-20, 20:-20].all()
