@@ -24,12 +24,12 @@ jobs:
           - {os: ubuntu-22.04, name: Linux}          # an older Ubuntu, so the app also runs on older Linux systems
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Number the downloads with the release's version (tag v0.9.1 -> 0.9.1)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: bash installer/set_version.sh "$GITHUB_REF_NAME"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: {python-version: "3.12"}
       - name: Install the exact versions (installer/build-constraints.txt) into a clean environment
         shell: bash
@@ -47,7 +47,7 @@ jobs:
       - name: Pack (Linux)
         if: runner.os == 'Linux'
         run: cd dist && tar -czf ../BootTool-${{ matrix.name }}.tar.gz BootTool
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: BootTool-${{ matrix.name }}
           path: BootTool-${{ matrix.name }}.*
@@ -58,7 +58,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions: {contents: write}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with: {path: out, merge-multiple: true}
       - name: Is there a release for this tag already? (made on the Releases page, with its own notes)
         id: existing
@@ -67,7 +67,7 @@ jobs:
           if out=$(gh api "repos/$GH_REPO/releases/tags/$GITHUB_REF_NAME" 2>&1); then echo "found=true" >> "$GITHUB_OUTPUT"
           elif grep -q "HTTP 404" <<< "$out"; then echo "found=false" >> "$GITHUB_OUTPUT"
           else echo "$out"; exit 1; fi                       # GitHub didn't answer: stop rather than guess (re-run it)
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: |
             out/*.zip
