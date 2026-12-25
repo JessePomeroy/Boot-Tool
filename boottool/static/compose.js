@@ -23,6 +23,7 @@ const Compose = (() => {
   const hex = c => c ? c.toCSS(true) : null;
   const topOf = it => { while (it && it.parent && it.parent !== L.art) it = it.parent; return it; };
   const kindOf = it => (it.data && it.data.kind) || "shape";
+  const textsIn = items => items.flatMap(i => kindOf(i) === "text" ? [i] : kindOf(i) === "group" && i.children ? textsIn(i.children) : []);   // also those inside groups
   const toast_ = m => (typeof toast === "function" ? toast(m) : console.log(m));
 
   // ------------------------------------------------------------------ items
@@ -560,18 +561,18 @@ const Compose = (() => {
     const anyText = S.sel.some(i => kindOf(i) === "text");
     if (anyText) sx = sy = Math.abs(sy - 1) > Math.abs(sx - 1) ? sy : sx;   // text keeps its proportions: it follows the side that was changed
     const k = anyText ? sx : null;
-    for (const it of S.sel) { it.scale(k || sx, k || sy, b.topLeft); if (kindOf(it) === "text") textScaled(it, sx); }
+    for (const it of S.sel) { it.scale(k || sx, k || sy, b.topLeft); for (const t of textsIn([it])) textScaled(t, sy); }   // (sy: the size of a text is its height)
     const nb = selBounds(); for (const it of S.sel) it.translate(new paper.Point(x - nb.x, y - nb.y));
     commit(); drawUI();
   }
   function rotateSel(deg) {
     const b = selBounds(); if (!b) return;
-    for (const it of S.sel) { it.rotate(deg, b.center); if (kindOf(it) === "text") it.data.text.rot = ((it.data.text.rot || 0) + deg) % 360; }
+    for (const it of S.sel) { it.rotate(deg, b.center); for (const t of textsIn([it])) t.data.text.rot = ((t.data.text.rot || 0) + deg) % 360; }
     commit(); drawUI();
   }
   function flip(h) {
     const b = selBounds(); if (!b) return;
-    for (const it of S.sel) { it.scale(h ? -1 : 1, h ? 1 : -1, b.center); if (kindOf(it) === "text") it.data.kind = "shape"; }
+    for (const it of S.sel) { it.scale(h ? -1 : 1, h ? 1 : -1, b.center); for (const t of textsIn([it])) t.data.kind = "shape"; }
     commit(); drawUI();
   }
   function alignBoard(axis) {
@@ -753,7 +754,7 @@ const Compose = (() => {
       d.tx = d.tx || 1; d.ty = d.ty || 1;
       const sx = tx / d.tx, sy = ty / d.ty; d.tx = tx; d.ty = ty;
       for (const it of S.sel) it.scale(sx, sy, new paper.Point(ax, ay));
-      d.done = tx;
+      d.done = ty;
       if (d.raf) return;
       d.raf = true; requestAnimationFrame(() => { d.raf = false; drawUI(); });
     } else if (d.type === "rotate") {
@@ -768,11 +769,11 @@ const Compose = (() => {
     const d = S.drag; S.drag = null; if (!d) return;
     if (d.type === "move") { if (d.moved) commit(); drawUI(); }
     else if (d.type === "scale") {
-      S.sel.forEach(i => { if (kindOf(i) === "text") textScaled(i, d.done); });
+      for (const t of textsIn(S.sel)) textScaled(t, d.done);
       commit(); drawUI();
     }
     else if (d.type === "rotate") {
-      S.sel.forEach(i => { if (kindOf(i) === "text") i.data.text.rot = ((i.data.text.rot || 0) + d.tot) % 360; });
+      for (const t of textsIn(S.sel)) t.data.text.rot = ((t.data.text.rot || 0) + d.tot) % 360;
       if (d.tot) commit(); drawUI();
     } else if (d.type === "marquee") {
       const r = new paper.Rectangle(d.a, e.point);
@@ -929,8 +930,14 @@ const Compose = (() => {
   const propEls = {};
   function syncProps() {
     const b = selBounds(); if (!b) return;
-    const set = (k, v) => { const e = propEls[k]; if (e && !(e._typed && document.activeElement === e)) e.value = fu(v); };   // (not a box that is being typed in)
-    set("x", b.x); set("y", b.y); set("w", b.width); set("h", b.height);
+    const set = (k, v) => { const e = propEls[k]; if (e && !(e._typed && document.activeElement === e)) e.value = v; };   // (not a box that is being typed in)
+    set("x", fu(b.x)); set("y", fu(b.y)); set("w", fu(b.width)); set("h", fu(b.height));
+    if (S.sel.length === 1 && kindOf(S.sel[0]) === "text") set("size", num(S.sel[0].data.text.size, 1));
+  }
+  function follows(k, i) {              // the box i shows what is there, whatever changes it, except while it is typed in
+    propEls[k] = i;
+    i.oninput = () => { i._typed = true; };                              // typed in: left alone until it is entered or given up,
+    i.addEventListener("blur", () => { i._typed = false; syncProps(); });   // then it shows what is there again
   }
   function renderLayersOnly() { const o = root && root.querySelector("#clayers"); if (o) o.replaceWith(layersBox()); }
   const thumbCache = new Map();
@@ -995,9 +1002,7 @@ const Compose = (() => {
     b.append(el("div", "bh", S.sel.length === 1 ? esc((S.sel[0].data && S.sel[0].data.name) || "Selected") : `${S.sel.length} selected`));   // names come from file names and typed text
     const c = el("div", "cell"), bb = selBounds();
     const mk = (k, l, f) => {
-      const r = field(l, fu(bb[k === "w" ? "width" : k === "h" ? "height" : k]), f), i = r._i; propEls[k] = i;
-      i.oninput = () => { i._typed = true; };                            // typed in: left alone until it is entered or given up,
-      i.addEventListener("blur", () => { i._typed = false; syncProps(); });   // then it shows what is there again
+      const r = field(l, fu(bb[k === "w" ? "width" : k === "h" ? "height" : k]), f); follows(k, r._i);
       return r;
     };
     const now = () => selBounds() || bb;                     // the selection may have moved since this panel was drawn
@@ -1074,7 +1079,9 @@ const Compose = (() => {
       if (it) retext(it, {font: f.id, fname: f.family + " " + f.style, face: null});   // (another font: whichever one has that id now)
     };
     c.append(fs);
-    c.append(field("Size (pt)", num(d.size, 1), v => { if (it) retext(it, {size: Math.max(+v || 1, 1)}); else S.text.size = Math.max(+v || 1, 1); }, 70));
+    const sz = field("Size (pt)", num(d.size, 1), v => { if (it) retext(it, {size: Math.max(+v || 1, 1)}); else S.text.size = Math.max(+v || 1, 1); }, 70);
+    if (it) follows("size", sz._i);
+    c.append(sz);
     c.append(field("Letter spacing", d.spacing, v => { if (it) retext(it, {spacing: +v || 0}); else S.text.spacing = +v || 0; }, 70));
     c.append(seg([["left", "Left"], ["center", "Centre"], ["right", "Right"]], d.align, a => { if (it) retext(it, {align: a}); else S.text.align = a; renderSide(); }));
     c.append(el("div", "hint", `Need another font? Put .ttf or .otf files in <b>${esc(S.fontsFolder || "~/BootTool/Fonts")}</b> and press Refresh.`));
